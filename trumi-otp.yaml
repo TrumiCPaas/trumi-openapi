@@ -1,0 +1,952 @@
+openapi: 3.0.3
+info:
+  title: Trumi · OTP para integraciones de servidor
+  version: 0.1.0-rc.4
+  description: Usá el origen autorizado para tu cuenta. La importación del contrato requiere
+    configurar la firma en tu servidor. Para HMAC-SHA256 uní cuatro líneas con LF, sin salto final.
+    En orden, usá POST, la ruta con el identificador sustituido y sin origen, la hora Unix en
+    segundos y el SHA-256 hexadecimal de los bytes UTF-8 exactos del cuerpo. Para un cuerpo vacío
+    calculá el hash de cero bytes. Firmá el conjunto con tu clave secreta. Enviá sha256= seguido de
+    la firma hexadecimal. La diferencia máxima de reloj es de 300 segundos. Los canales disponibles
+    son email, SMS y WhatsApp según la configuración de la cuenta.
+  license:
+    name: MIT
+    url: https://github.com/TrumiCPaas/trumi-openapi/blob/main/LICENSE
+servers:
+  - url: https://api.example.invalid
+    description: Solo para importar y revisar el contrato.
+security:
+  - ApiKey: []
+    Timestamp: []
+    Signature: []
+paths:
+  /v1/challenges/send:
+    post:
+      operationId: sendOtp
+      summary: Crear un desafío OTP
+      description: Usar una credencial de prueba con X-Test-Mode en los ensayos. El 201 identifica el
+        desafío. El código de verificación se obtiene por separado. Usar expiresAt y appliedTtlSec
+        de la respuesta. Una repetición puede devolver el resultado guardado, incluso un error. Si
+        recibís X-Idempotency-Cached, Retry-After y los tiempos del cuerpo corresponden a la
+        respuesta original y pueden estar desactualizados. Respetá la espera y confirmá el estado
+        antes de una nueva acción.
+      parameters:
+        - $ref: "#/components/parameters/Idempotency"
+        - $ref: "#/components/parameters/TestMode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Send"
+            example:
+              channel: email
+              destination: persona@example.invalid
+              purpose: inicio de sesión
+              verificationType: code
+      responses:
+        "201":
+          description: Desafío creado. Confirmar la entrega por separado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Created"
+              example:
+                challengeId: ch_example_01
+                expiresAt: "2026-12-17T04:05:00Z"
+                channel: email
+                destination: persona@example.invalid
+                contextToken: example-context
+                verificationUrl: ""
+                verificationType: code
+                appliedTtlSec: 300
+                appliedTtlSource: feature.settings
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "202":
+          description: Resultado incierto. Processing no confirma la entrega ni garantiza que la solicitud
+            siga activa. No reintentes automáticamente ni cambies la clave. Conciliá el estado por
+            un canal autorizado.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Processing
+        "400":
+          description: Faltan datos o el método de verificación no es compatible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "401":
+          description: Autenticación inválida o vencida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "403":
+          description: Acceso denegado o servicio no contratado. Revisá los permisos y la disponibilidad del
+            servicio en tu cuenta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: SERVICE_NOT_CONTRACTED
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "409":
+          description: Intento ya registrado o clave reutilizada con otro cuerpo. Verificá el resultado antes
+            de iniciar otra acción.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: OTP_ATTEMPT_ALREADY_RECORDED
+            text/plain:
+              schema:
+                type: string
+              example: Idempotency-Key reused with different payload
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "429":
+          description: Límite alcanzado. Esperar el intervalo indicado cuando exista. Una repetición puede
+            devolver el resultado guardado, incluso un error. Si recibís X-Idempotency-Cached,
+            Retry-After y los tiempos del cuerpo corresponden a la respuesta original y pueden estar
+            desactualizados. Respetá la espera y confirmá el estado antes de una nueva acción.
+          headers:
+            Retry-After:
+              description: Espera en segundos al emitir la respuesta original. Puede omitirse sin fecha de
+                reinicio.
+              schema:
+                type: integer
+                description: Segundos
+                minimum: 0
+              example: 30
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: RATE_LIMIT_EXCEEDED
+                message: Rate limit exceeded
+                limit: 5
+                current: 5
+                resetTime: 1797480030
+        "500":
+          description: Error interno. Confirmar el estado antes de repetir.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "503":
+          description: Servicio no disponible, estado del contrato desconocido o envío sin confirmar. Comprobá
+            el estado antes de volver a solicitar un código.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                unconfirmed:
+                  value:
+                    error: OTP_PUBLISH_UNCONFIRMED
+                unavailable:
+                  value:
+                    error: CONTRACT_STATUS_UNAVAILABLE
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+  /v1/challenges/verify:
+    post:
+      operationId: verifyOtp
+      summary: Verificar el código
+      description: Usar HMAC desde el servidor. Evitar reintentos automáticos. Una verificación anterior
+        devuelve 200 sin una aserción nueva.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Verify"
+            example:
+              challengeId: ch_example_01
+              code: "012345"
+      responses:
+        "200":
+          description: Distinguir una aserción nueva de un desafío ya verificado.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Verified"
+                  - $ref: "#/components/schemas/PreviouslyVerified"
+              examples:
+                new:
+                  value:
+                    challengeId: ch_example_01
+                    message: Challenge verified successfully
+                    assertionToken: example-assertion
+                prior:
+                  value:
+                    challengeId: ch_example_01
+                    message: Challenge already verified
+        "400":
+          description: Faltan datos o el método de verificación no es compatible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+        "401":
+          description: Código o identidad inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: INVALID_CODE
+                message: Invalid challenge code
+                attemptsLeft: 2
+            text/plain:
+              schema:
+                type: string
+        "403":
+          description: Desafío bloqueado o acceso denegado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: CHALLENGE_FAILED
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Desafío ausente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: MISSING_CHALLENGE
+            text/plain:
+              schema:
+                type: string
+        "410":
+          description: Desafío vencido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: CHALLENGE_EXPIRED
+                message: Challenge expired
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: Error interno. Confirmar el estado antes de repetir.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+  /v1/challenges/validate-assertion:
+    post:
+      operationId: validateAssertion
+      summary: Validar la aserción
+      description: Antes de conceder acceso, comprobá valid, el estado verified, el propósito, el desafío,
+        la empresa y el cliente contra el contexto esperado. La aserción caduca al superar los 300
+        segundos desde la verificación.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Assertion"
+            example:
+              assertionToken: example-assertion
+      responses:
+        "200":
+          description: Aserción validada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Validation"
+              example:
+                valid: true
+                challengeId: ch_example_01
+                tenantId: tenant-example
+                apiClientId: client-example
+                purpose: inicio de sesión
+                status: verified
+                verifiedAt: 1797480060
+        "400":
+          description: Se requiere una aserción.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: MISSING_TOKEN
+            text/plain:
+              schema:
+                type: string
+        "401":
+          description: Aserción inválida o vencida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: INVALID_TOKEN
+            text/plain:
+              schema:
+                type: string
+        "403":
+          description: El desafío ya no figura como verificado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: CHALLENGE_NOT_VERIFIED
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Desafío ausente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: CHALLENGE_NOT_FOUND
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: Error interno. Confirmar el estado antes de repetir.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+  /v1/challenges/{id}/resend:
+    post:
+      operationId: resendOtp
+      summary: Reenviar un código
+      description: Solo para PENDING y a pedido del usuario. Enviar cero bytes. Usar una clave distinta
+        por desafío y acción. Respetar la espera y el nuevo vencimiento. El desafío original
+        determina el modo de prueba. Una repetición puede devolver el resultado guardado, incluso un
+        error. Si recibís X-Idempotency-Cached, Retry-After y los tiempos del cuerpo corresponden a
+        la respuesta original y pueden estar desactualizados. Respetá la espera y confirmá el estado
+        antes de una nueva acción.
+      parameters:
+        - $ref: "#/components/parameters/ChallengeId"
+        - $ref: "#/components/parameters/Idempotency"
+        - $ref: "#/components/parameters/TestMode"
+      responses:
+        "200":
+          description: Reenvío aceptado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resent"
+              example:
+                challengeId: ch_example_01
+                expiresAt: "2026-12-17T04:05:00Z"
+                channel: email
+                destination: persona@example.invalid
+                contextToken: example-context
+                verificationUrl: ""
+                resendCount: 1
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "202":
+          description: Resultado incierto. Processing no confirma la entrega ni garantiza que la solicitud
+            siga activa. No reintentes automáticamente ni cambies la clave. Conciliá el estado por
+            un canal autorizado.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Processing
+        "400":
+          description: Faltan datos o el método de verificación no es compatible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "401":
+          description: Autenticación inválida o vencida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "403":
+          description: Acceso denegado o servicio no contratado. Revisá los permisos y la disponibilidad del
+            servicio en tu cuenta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: SERVICE_NOT_CONTRACTED
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "404":
+          description: Desafío ausente o incompatible con el modo de ensayo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: NOT_FOUND
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "409":
+          description: Estado incompatible, intento ya registrado o clave reutilizada con otro cuerpo o
+            desafío. Una reserva antigua de reenvío sin ID asociado también produce 409 mientras
+            exista, incluso con el ID original. Verificá el resultado antes de iniciar otra acción.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: OTP_ATTEMPT_ALREADY_RECORDED
+            text/plain:
+              schema:
+                type: string
+              example: Idempotency-Key reused with different payload
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "429":
+          description: Reenvío en espera o límite de uso. Conservar Retry-After y la causa. Una repetición
+            puede devolver el resultado guardado, incluso un error. Si recibís X-Idempotency-Cached,
+            Retry-After y los tiempos del cuerpo corresponden a la respuesta original y pueden estar
+            desactualizados. Respetá la espera y confirmá el estado antes de una nueva acción.
+          headers:
+            Retry-After:
+              description: Espera en segundos al emitir la respuesta original. Puede omitirse sin fecha de
+                reinicio.
+              schema:
+                type: integer
+                description: Segundos
+                minimum: 0
+              example: 30
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: RESEND_COOLDOWN
+                message: Please wait 30s before resending
+                retryAfterSeconds: 30
+        "500":
+          description: Error interno. Confirmar el estado antes de repetir.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+        "503":
+          description: Servicio no disponible, estado del contrato desconocido o envío sin confirmar. Comprobá
+            el estado antes de volver a solicitar un código.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                unconfirmed:
+                  value:
+                    error: OTP_PUBLISH_UNCONFIRMED
+                unavailable:
+                  value:
+                    error: CONTRACT_STATUS_UNAVAILABLE
+            text/plain:
+              schema:
+                type: string
+          headers:
+            X-Idempotency-Cached:
+              $ref: "#/components/headers/Cached"
+  /v1/challenges/{id}/cancel:
+    post:
+      operationId: cancelOtp
+      summary: Cancelar un desafío
+      description: Aplica a PENDING o FAILED. Enviar cero bytes.
+      parameters:
+        - $ref: "#/components/parameters/ChallengeId"
+      responses:
+        "200":
+          description: Cancelación confirmada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cancelled"
+              example:
+                challengeId: ch_example_01
+                status: CANCELLED
+        "400":
+          description: Faltan datos o el método de verificación no es compatible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+        "401":
+          description: Autenticación inválida o vencida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+        "403":
+          description: Acceso denegado o funcionalidad no disponible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Desafío ausente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: NOT_FOUND
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: El estado impide cancelar.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: INVALID_STATUS
+                currentStatus: VERIFIED
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: Error interno. Confirmar el estado antes de repetir.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Clave de API del cliente.
+    Timestamp:
+      type: apiKey
+      in: header
+      name: X-Timestamp
+      description: Tiempo Unix actual en segundos.
+    Signature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: Prefijo sha256= y firma hexadecimal HMAC-SHA256.
+  parameters:
+    ChallengeId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        description: Identificador devuelto al crear el desafío.
+        minLength: 1
+      example: ch_example_01
+    Idempotency:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Usá una clave distinta para cada acción de envío o reenvío. Conservá la clave y los
+        bytes de la solicitud si repetís la misma acción. La clave se reserva por empresa y
+        operación. En reenvíos también se comprueba el ID del desafío. Cambiar el cuerpo o
+        reutilizar la clave de reenvío con otro ID produce un 409. Las reservas antiguas sin ID
+        asociado devuelven 409 mientras existan, incluso para el mismo ID. Se pueden guardar
+        respuestas de error.
+      schema:
+        type: string
+        minLength: 1
+      example: accion-sintetica-01
+    TestMode:
+      name: X-Test-Mode
+      in: header
+      required: false
+      description: Usar true en ensayos con credenciales de prueba. El modo de prueba omite la entrega.
+        Verificar siempre la configuración de la cuenta.
+      schema:
+        type: string
+        enum:
+          - "true"
+          - "1"
+      example: "true"
+  schemas:
+    Send:
+      type: object
+      properties:
+        channel:
+          type: string
+          description: Los canales disponibles son email, SMS y WhatsApp según la configuración de la cuenta.
+          enum:
+            - email
+            - sms
+            - whatsapp
+        destination:
+          type: string
+          description: Correo o teléfono. Para SMS y WhatsApp usar + y de 8 a 15 dígitos, sin cero inicial.
+          minLength: 1
+        purpose:
+          type: string
+          description: Finalidad que el integrador debe asociar a la operación original.
+          minLength: 1
+        verificationType:
+          type: string
+          description: El flujo de código por HMAC requiere code o hybrid.
+          enum:
+            - code
+            - magic-link
+            - hybrid
+          default: code
+        state:
+          type: string
+          description: Estado de la aplicación. Omitir secretos.
+        callbackUrl:
+          type: string
+          description: Debe coincidir con una URL habilitada para la empresa.
+          format: uri
+      required:
+        - channel
+        - destination
+        - purpose
+    Created:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        expiresAt:
+          type: string
+          description: Vencimiento indicado por el servidor, en UTC.
+          format: date-time
+        channel:
+          type: string
+          description: Los canales disponibles son email, SMS y WhatsApp según la configuración de la cuenta.
+          enum:
+            - email
+            - sms
+            - whatsapp
+        destination:
+          type: string
+          description: Puede venir en claro en modo de prueba. Evitar registros.
+        contextToken:
+          type: string
+          description: Valor opaco y confidencial de verificación.
+          minLength: 1
+        verificationUrl:
+          type: string
+          description: Enlace al flujo de verificación. Puede ser una cadena vacía.
+        verificationType:
+          type: string
+          description: El flujo de código por HMAC requiere code o hybrid.
+          enum:
+            - code
+            - magic-link
+            - hybrid
+          default: code
+        appliedTtlSec:
+          type: integer
+          description: Duración aplicada en segundos.
+          minimum: 0
+        appliedTtlSource:
+          type: string
+          description: Fuente de la duración aplicada.
+      required:
+        - challengeId
+        - expiresAt
+        - channel
+        - destination
+        - appliedTtlSec
+    Verify:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        code:
+          type: string
+          description: Código recibido, incluidos ceros iniciales. Cada error puede consumir un intento.
+          minLength: 1
+      required:
+        - challengeId
+        - code
+    Verified:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        message:
+          type: string
+          description: Verificación realizada en esta solicitud.
+          enum:
+            - Challenge verified successfully
+        assertionToken:
+          type: string
+          description: Valor opaco y confidencial de verificación.
+          minLength: 1
+      required:
+        - challengeId
+        - message
+        - assertionToken
+    PreviouslyVerified:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        message:
+          type: string
+          enum:
+            - Challenge already verified
+      required:
+        - challengeId
+        - message
+      not:
+        required:
+          - assertionToken
+    Assertion:
+      type: object
+      properties:
+        assertionToken:
+          type: string
+          description: Valor opaco y confidencial de verificación.
+          minLength: 1
+      required:
+        - assertionToken
+    Validation:
+      type: object
+      properties:
+        valid:
+          type: boolean
+          enum:
+            - true
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        tenantId:
+          type: string
+          description: Empresa de la aserción.
+        apiClientId:
+          type: string
+          description: Cliente de la aserción.
+        purpose:
+          type: string
+          description: Finalidad que el integrador debe asociar a la operación original.
+          minLength: 1
+        status:
+          type: string
+          description: Comprobar que el estado sea verified.
+          enum:
+            - verified
+        verifiedAt:
+          type: integer
+          description: Instante de la verificación en segundos Unix.
+          minimum: 0
+      required:
+        - valid
+        - challengeId
+        - tenantId
+        - apiClientId
+        - purpose
+        - status
+        - verifiedAt
+    Resent:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        expiresAt:
+          type: string
+          description: Vencimiento indicado por el servidor, en UTC.
+          format: date-time
+        channel:
+          type: string
+          description: Los canales disponibles son email, SMS y WhatsApp según la configuración de la cuenta.
+          enum:
+            - email
+            - sms
+            - whatsapp
+        destination:
+          type: string
+          description: Puede venir en claro en modo de prueba. Evitar registros.
+        contextToken:
+          type: string
+          description: Valor opaco y confidencial de verificación.
+          minLength: 1
+        verificationUrl:
+          type: string
+          description: Enlace al flujo de verificación. Puede ser una cadena vacía.
+        resendCount:
+          type: integer
+          description: Reenvíos del desafío.
+          minimum: 0
+      required:
+        - challengeId
+        - expiresAt
+        - channel
+        - destination
+        - resendCount
+    Cancelled:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          description: Identificador devuelto al crear el desafío.
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - CANCELLED
+      required:
+        - challengeId
+        - status
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Código de error de la API.
+          minLength: 1
+        message:
+          type: string
+          description: Detalle legible.
+        reason:
+          type: string
+          description: Causa de la limitación.
+        attemptsLeft:
+          type: integer
+          description: Intentos restantes.
+          minimum: 0
+        currentStatus:
+          type: string
+          description: Estado que impidió la operación.
+        actualStatus:
+          type: string
+          description: Estado observado al verificar la aserción.
+        retryAfterSeconds:
+          type: integer
+          description: Espera mínima del reenvío.
+          minimum: 0
+        limit:
+          type: integer
+          description: Límite operativo.
+          minimum: 0
+        current:
+          type: integer
+          description: Uso actual.
+          minimum: 0
+        resetTime:
+          type: integer
+          description: Próximo reinicio en segundos Unix.
+          minimum: 0
+      required:
+        - error
+  headers:
+    Cached:
+      description: La respuesta procede de la caché de idempotencia de la acción original.
+      schema:
+        type: string
+        enum:
+          - "true"
+      example: "true"

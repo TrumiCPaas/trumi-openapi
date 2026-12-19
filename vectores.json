@@ -1,0 +1,48 @@
+{
+  "notice": "Synthetic examples only. Fixed expired timestamp. Do not send.",
+  "apiKey": "SYNTHETIC-FOR-LOCAL-QA",
+  "apiSecret": "example-not-a-credential",
+  "timestampSec": 1797480000,
+  "vectors": [
+    {
+      "operationId": "sendOtp",
+      "method": "POST",
+      "path": "/v1/challenges/send",
+      "bodyText": "{\"channel\":\"email\",\"destination\":\"persona@example.invalid\",\"purpose\":\"inicio de sesión\",\"verificationType\":\"code\"}",
+      "bodyHash": "7309fb8e03b9ff9a335d9c47ca04b52a77290d1b747a0924464667baa4e020f3",
+      "signature": "sha256=d2170fcebac6975c8d9bc4ec46576a01d6a56bf012d9b87b390623ff3cb932c0"
+    },
+    {
+      "operationId": "verifyOtp",
+      "method": "POST",
+      "path": "/v1/challenges/verify",
+      "bodyText": "{\"challengeId\":\"ch_example_01\",\"code\":\"012345\"}",
+      "bodyHash": "51860f540ab319ef050b22740e49038c208e127091925bf05b7c8465751f4cca",
+      "signature": "sha256=30a0fb19702e4197f3eb1e37fb3a97dd3b2cabe3a2e6cc26a52d23c9d20031ca"
+    },
+    {
+      "operationId": "validateAssertion",
+      "method": "POST",
+      "path": "/v1/challenges/validate-assertion",
+      "bodyText": "{\"assertionToken\":\"example-assertion\"}",
+      "bodyHash": "064454b62d35071b988012396bc0475ba618ddc24bb47c04c44b0987bbfc59ab",
+      "signature": "sha256=29d70f4f854152798ae5bef5a5014e06a99bb8f44f8ba596a159ae6972eb0887"
+    },
+    {
+      "operationId": "resendOtp",
+      "method": "POST",
+      "path": "/v1/challenges/ch_example_01/resend",
+      "bodyText": "",
+      "bodyHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "sha256=88a2660d4adbc14b85b08c6ccfb19dfb836e9342e90f710ab538b465c03c2854"
+    },
+    {
+      "operationId": "cancelOtp",
+      "method": "POST",
+      "path": "/v1/challenges/ch_example_01/cancel",
+      "bodyText": "",
+      "bodyHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "sha256=92c1e94036592453ce209691614120f18766856485502f62c9427b616bd34c3a"
+    }
+  ]
+}
