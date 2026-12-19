@@ -10,14 +10,14 @@ import { parse } from 'yaml'
 const json = 'application/json'
 const text = 'text/plain'
 const document = JSON.parse(readFileSync('trumi-otp.json', 'utf8'))
-const fixture = JSON.parse(readFileSync('vectores.json', 'utf8'))
+const fixture = JSON.parse(readFileSync('vectors.json', 'utf8'))
 const ajv = addFormats(new Ajv({ strictSchema: false }))
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 async function validate(spec) {
   // Reject external references before handing any document to the resolver.
   JSON.stringify(spec, (key, value) => {
-    if (key === '$ref') assert.match(value, /^#\/components\//, 'Referencia externa')
+    if (key === '$ref') assert.match(value, /^#\/components\//, 'External reference')
     return value
   })
   return SwaggerParser.validate(structuredClone(spec), {
@@ -30,7 +30,7 @@ const model = await validate(document)
 const operations = Object.values(model.paths).map(({ post }) => post)
 const response = (op, status, type = json) => op.responses[status].content[type]
 
-test('OpenAPI 3.0.3 en ambos formatos, con servidor ficticio y referencias locales', async () => {
+test('both formats describe OpenAPI 3.0.3 with a placeholder server and local references', async () => {
   const yaml = parse(readFileSync('trumi-otp.yaml', 'utf8'), { maxAliasCount: 0 })
   assert.deepEqual(yaml, document)
   assert.equal(model.openapi, '3.0.3')
@@ -56,15 +56,15 @@ function fingerprint({ paths, security, components }) {
   }))
 }
 
-test('se conservan rutas, seguridad, parámetros, esquemas y respuestas', () => {
+test('paths, security, parameters, schemas, and responses match the HTTP contract', () => {
   const expected = 'beb1db1fc231a2a6e93d86b3d29a94b699ada3520292f11cea0782032848da32'
-  assert.equal(fingerprint(document), expected, 'Revisar compatibilidad del contrato HTTP')
+  assert.equal(fingerprint(document), expected, 'Review HTTP contract compatibility')
   const invalid = structuredClone(document)
   delete invalid.paths['/v1/challenges/verify'].post.responses[410]
   assert.notEqual(fingerprint(invalid), expected)
 })
 
-test('las cinco solicitudes POST requieren las tres cabeceras juntas', () => {
+test('all five POST operations require all three authentication headers together', () => {
   assert.equal(operations.length, 5)
   assert.deepEqual(model.security, [{ ApiKey: [], Timestamp: [], Signature: [] }])
   for (const [key, name] of Object.entries({
@@ -84,12 +84,12 @@ function checkExamples(part, label) {
   if (Object.hasOwn(part, 'example')) examples.push(part.example)
   const matches = ajv.compile(part.schema)
   for (const example of examples) {
-    assert.ok(matches(example), 'Ejemplo inválido en ' + label)
+    assert.ok(matches(example), 'Invalid example in ' + label)
   }
   return examples.length
 }
 
-test('los ejemplos de parámetros, cabeceras, solicitudes y respuestas cumplen el esquema', () => {
+test('parameter, header, request, and response examples match their schemas', () => {
   let count = 0
   for (const op of operations) {
     for (const param of op.parameters ?? []) checkExamples(param, param.name)
@@ -101,10 +101,10 @@ test('los ejemplos de parámetros, cabeceras, solicitudes y respuestas cumplen e
   }
   assert.equal(count, 34)
   const header = model.components.headers.Cached
-  assert.throws(() => checkExamples({ ...header, example: true }, 'Cached'), /Ejemplo inválido/)
+  assert.throws(() => checkExamples({ ...header, example: true }, 'Cached'), /Invalid example/)
 })
 
-test('canales, verificación anterior, aserción inválida y error sin código', () => {
+test('schemas reject unsupported channels, inconsistent verification results, invalid assertions, and errors without codes', () => {
   for (const name of ['Send', 'Created', 'Resent']) {
     const channel = model.components.schemas[name].properties.channel
     assert.deepEqual(channel.enum, ['email', 'sms', 'whatsapp'])
@@ -123,7 +123,7 @@ test('canales, verificación anterior, aserción inválida y error sin código',
 
 for (const path of ['/v1/challenges/send', '/v1/challenges/{id}/resend']) {
   const op = model.paths[path].post
-  test(op.operationId + ' distingue caché, esperas, conflictos y admisión', () => {
+  test(op.operationId + ' distinguishes cached responses, cooldowns, conflicts, and service access errors', () => {
     assert.equal(response(op, 202, text).example, 'Processing')
     assert.equal(response(op, 403).example.error, 'SERVICE_NOT_CONTRACTED')
     assert.equal(response(op, 409).example.error, 'OTP_ATTEMPT_ALREADY_RECORDED')
@@ -143,7 +143,7 @@ function sign(path, body) {
   return 'sha256=' + createHmac('sha256', fixture.apiSecret).update(payload).digest('hex')
 }
 
-test('cada operación tiene un vector sintético de firma', () => {
+test('each operation has a synthetic signing vector', () => {
   assert.equal(fixture.apiSecret, 'example-not-a-credential')
   assert.equal(fixture.apiKey, 'SYNTHETIC-FOR-LOCAL-QA')
   assert.equal(fixture.vectors.length, 5)
@@ -151,7 +151,7 @@ test('cada operación tiene un vector sintético de firma', () => {
 })
 
 for (const [route, { post }] of Object.entries(model.paths)) {
-  test(post.operationId + ' reproduce la firma y detecta cambios de ruta o cuerpo', () => {
+  test(post.operationId + ' reproduces the signature and detects path or body changes', () => {
     const vector = fixture.vectors.find(v => v.operationId === post.operationId)
     const path = route.replace('{id}', model.components.parameters.ChallengeId.example)
     const body = post.requestBody ? JSON.stringify(post.requestBody.content[json].example) : ''

@@ -1,4 +1,4 @@
-name: Contrato OTP
+name: OTP contract
 
 on:
   pull_request:

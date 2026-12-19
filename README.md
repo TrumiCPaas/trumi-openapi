@@ -1,37 +1,41 @@
-# Trumi · API de códigos de un solo uso
+# Trumi OTP API
 
-Contrato OpenAPI 3.0.3 para integrar códigos de un solo uso (OTP) desde un servidor. Los canales son email, SMS y WhatsApp, según la configuración de tu cuenta.
+Use this OpenAPI 3.0.3 specification to integrate one-time passwords (OTPs) into a server application. Trumi supports email, SMS, and WhatsApp, depending on your account settings.
 
-**Versión candidata 0.1.0-rc.4.** Podés importar [YAML](trumi-otp.yaml) o [JSON](trumi-otp.json) en un cliente compatible. Ambos describen la misma API. Las versiones publicadas estarán en [Releases](https://github.com/TrumiCPaas/trumi-openapi/releases).
+**Release candidate 0.1.0-rc.4** · [YAML](trumi-otp.yaml) · [JSON](trumi-otp.json)
 
-## Recorrido de verificación
+Import either file into an OpenAPI client. Both describe the same API. Published versions will be available under [Releases](https://github.com/TrumiCPaas/trumi-openapi/releases).
 
-Todos los endpoints usan `POST`. Las tres primeras operaciones reciben JSON con `Content-Type: application/json`. Reenviar y cancelar requieren un cuerpo de cero bytes.
+## Verify a code
 
-| Ruta | Solicitud | Qué comprobar |
+All five endpoints use `POST`. The first three accept JSON with `Content-Type: application/json`. Send a zero-byte body when resending or cancelling a challenge.
+
+| Path | Request | What to check |
 | --- | --- | --- |
-| `/v1/challenges/send` | Canal, destino y propósito | Un 201 identifica el desafío. Guardá `challengeId`, `expiresAt` y `appliedTtlSec`. La entrega se confirma por separado. |
-| `/v1/challenges/verify` | `challengeId` y `code` como texto, incluidos los ceros iniciales | Un 200 puede indicar una verificación anterior sin otra aserción. Un código incorrecto puede consumir un intento. |
-| `/v1/challenges/validate-assertion` | `assertionToken` | Exigí `valid: true` y `status: verified`. Contrastá desafío, propósito, empresa y cliente con la sesión de tu servidor antes de conceder acceso. La aserción vence al superar los 300 segundos desde la verificación. |
-| `/v1/challenges/{id}/resend` | ID de un desafío pendiente, a pedido de la persona | Respetá la espera. Tras el 200 actualizá el vencimiento. El desafío original determina el modo de prueba. |
-| `/v1/challenges/{id}/cancel` | ID de un desafío en estado `PENDING` o `FAILED` | Comprobá el 200 con estado `CANCELLED`. |
+| `/v1/challenges/send` | Channel, destination, and purpose | A 201 response identifies the challenge. Save `challengeId`, `expiresAt`, and `appliedTtlSec`. Confirm delivery separately. |
+| `/v1/challenges/verify` | `challengeId` and `code` as strings, preserving leading zeros | A 200 response may indicate a previously verified challenge without a new assertion. An incorrect code may consume an attempt. |
+| `/v1/challenges/validate-assertion` | `assertionToken` | Require `valid: true` and `status: verified`. Check the challenge, purpose, tenant, and API client against your server session before granting access. The assertion expires once more than 300 seconds have elapsed since verification. |
+| `/v1/challenges/{id}/resend` | ID of a pending challenge, when the user requests another code | Observe the cooldown. After a 200 response, update the expiration time. The original challenge determines test mode. |
+| `/v1/challenges/{id}/cancel` | ID of a challenge in the `PENDING` or `FAILED` state | Expect a 200 response with status `CANCELLED`. |
 
-## Firma desde tu servidor
+## Sign requests on your server
 
-El origen `https://api.example.invalid` y los [cinco vectores de firma](vectores.json) sirven para pruebas sin conexión. Los vectores usan una clave ficticia y un reloj fijo. No los envíes a un servicio real.
+The specification uses `https://api.example.invalid` as a placeholder. Set the API origin authorized for your account. Importing the specification gives your client the header definitions. Configure HMAC signing separately on your server. For Node.js, see the [Trumi SDK](https://github.com/TrumiCPaas/trumi-node).
 
-Para conectarte, configurá el origen autorizado y la firma HMAC en tu servidor. Importar el contrato solo describe las cabeceras. También podés consultar el [SDK de Node.js](https://github.com/TrumiCPaas/trumi-node).
+1. Serialize the request body once as UTF-8. Compute the SHA-256 digest of the exact bytes you will send and encode it as lowercase hexadecimal. Hash zero bytes for resend and cancel.
+2. Join four lines with LF (`\n`) and omit the trailing newline. In order, use `POST`, the exact path with any ID filled in and the origin omitted, the Unix timestamp in seconds, and the body digest.
+3. Sign these lines with your secret using HMAC-SHA256. Set `X-Signature` to `sha256=` followed by the lowercase hexadecimal signature. Include `X-API-Key` and the same timestamp in `X-Timestamp`. The maximum clock skew is 300 seconds.
 
-1. Serializá el cuerpo una sola vez en UTF-8. Calculá el SHA-256 de los bytes exactos que enviarás, en hexadecimal minúsculo. Para reenviar o cancelar calculá el hash de cero bytes.
-2. Uní cuatro líneas con LF (`\n`) sin salto final. Usá `POST`, la ruta exacta con el ID sustituido y sin el origen, la hora Unix en segundos y el hash del cuerpo, en ese orden.
-3. Firmá esas líneas con HMAC-SHA256 y tu clave secreta. Enviá `X-Signature` con el prefijo `sha256=` seguido del resultado en hexadecimal minúsculo. Incluí también `X-API-Key` y `X-Timestamp`. La diferencia admitida de reloj es de 300 segundos.
+### Check a signature offline
 
-Para reproducir la primera firma en Node.js, ejecutá este ejemplo desde la raíz del repositorio con un archivo CommonJS. La prueba local compara el resultado sin mostrar secretos ni realizar solicitudes.
+The [five signing vectors](vectors.json) use a synthetic key and a fixed timestamp. The sample purpose `inicio de sesión` includes an accented character to check that your client signs the exact UTF-8 bytes. Keep the sample data unchanged when reproducing the signatures. Never send the vectors to a live service.
+
+Save this example in a CommonJS file at the repository root and run it with Node.js. It checks the first signature without sending a request or printing credentials.
 
 ```js
 const assert = require('node:assert/strict')
 const { createHash, createHmac } = require('node:crypto')
-const { apiSecret, timestampSec, vectors } = require('./vectores.json')
+const { apiSecret, timestampSec, vectors } = require('./vectors.json')
 const { method, path, bodyText, signature } = vectors[0]
 const hash = createHash('sha256').update(bodyText, 'utf8').digest('hex')
 const input = [method, path, timestampSec, hash].join('\n')
@@ -39,34 +43,34 @@ const mac = createHmac('sha256', apiSecret).update(input).digest('hex')
 assert.equal('sha256=' + mac, signature)
 ```
 
-En las pruebas de integración usá credenciales de prueba y `X-Test-Mode: true` para el envío y el reenvío. El modo de prueba omite la entrega. Mantené la clave secreta en el servidor y evitá registrar destinos, códigos, credenciales, firmas o tokens.
+For integration tests, use test credentials and `X-Test-Mode: true` for send and resend. Test mode skips delivery. Keep the secret on the server and avoid logging destinations, codes, credentials, signatures, or tokens.
 
-## Reintentos de envío y reenvío
+## Handle send and resend retries
 
-Asigná una `Idempotency-Key` distinta a cada acción de la persona. Para repetir esa misma acción conservá la clave, la ruta y los bytes del cuerpo. La reserva se identifica por empresa, operación y clave. En el reenvío también se comprueba el ID del desafío. Sin la cabecera cada solicitud se evalúa por separado.
+Assign a distinct `Idempotency-Key` to each user action. To repeat the same action, preserve the key, path, and exact body bytes. Each reservation is scoped to the tenant, operation, and key. A resend also checks the challenge ID. Without the header, the API evaluates each request independently.
 
-| Resultado | Cómo proceder |
+| Response | How to handle it |
 | --- | --- |
-| 202 con `Processing` en texto plano | El resultado es incierto. Conservá la clave y conciliá el estado antes de decidir cómo seguir. Evitá reintentos automáticos. |
-| 403 con `SERVICE_NOT_CONTRACTED` | Revisá la habilitación del servicio en tu cuenta. |
-| 409 en texto plano | La misma clave se utilizó con otro cuerpo u otro ID de reenvío. Las reservas antiguas de reenvío sin ID asociado también producen 409 mientras existan, incluso con el ID original. Comprobá el resultado antes de iniciar una acción nueva. |
-| 409 en JSON | Puede indicar un intento ya registrado (`OTP_ATTEMPT_ALREADY_RECORDED`) o un estado incompatible con la operación (`INVALID_STATUS`). |
-| 429 | Respetá `Retry-After` si está presente. Con `X-Idempotency-Cached: true` recibís la respuesta original, incluso si fue un error. Los tiempos pueden estar desactualizados. |
-| 503 | `CONTRACT_STATUS_UNAVAILABLE` indica que no se pudo verificar la habilitación. Con `OTP_PUBLISH_UNCONFIRMED` el envío quedó sin confirmar. Verificá el estado antes de repetir. |
+| 202 with `Processing` in plain text | The outcome is unknown. Keep the same key and check the outcome before deciding what to do next. Avoid automatic retries. |
+| 403 with `SERVICE_NOT_CONTRACTED` | Check whether your account includes the service. |
+| 409 in plain text | The key was reused with a different body or resend challenge ID. Legacy resend reservations without an associated ID also return 409 while they exist, even for the original ID. Check the outcome before starting a new action. |
+| 409 in JSON | The attempt may already be recorded (`OTP_ATTEMPT_ALREADY_RECORDED`), or the challenge status may prevent the operation (`INVALID_STATUS`). |
+| 429 | Observe `Retry-After` when present. With `X-Idempotency-Cached: true`, you receive the original response, including any error. Time values may be stale. |
+| 503 | `CONTRACT_STATUS_UNAVAILABLE` means the service could not verify your subscription. `OTP_PUBLISH_UNCONFIRMED` means the send outcome is unknown. Check the status before retrying. |
 
-## Validación local y CI
+## Local validation and CI
 
-Usá Node.js 24 y npm desde la raíz del repositorio.
+Run the checks from the repository root with Node.js 24 and npm.
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 ```
 
-Para modificar la especificación, editá [el JSON](trumi-otp.json), ejecutá `npm run generate` para regenerar el YAML y repetí `npm run check`.
+To update the specification, edit [the JSON file](trumi-otp.json), run `npm run generate` to regenerate the YAML file, and run `npm run check` again.
 
-La CI ejecuta las mismas pruebas en cada pull request hacia `main` y al integrar cambios. Después de instalar las dependencias, las pruebas funcionan sin acceso a la API. Verifican formatos, referencias locales, ejemplos y firmas. Una huella de rutas, seguridad y componentes detecta cambios que requieren revisar la compatibilidad HTTP. Antes de cambiar la referencia en [las pruebas](test/contract.test.mjs), documentá el impacto para las integraciones y revisá la versión del contrato.
+CI runs the same checks on pull requests targeting `main` and on pushes to `main`. Once dependencies are installed, the tests run offline. They check both formats, local references, examples, and signatures. A fingerprint of the paths, security requirements, and components flags changes that require an HTTP compatibility review. Before updating the fingerprint in the [tests](test/contract.test.mjs), document the impact on existing clients and review the contract version.
 
-## Participar
+## Contribute
 
-[Cómo contribuir](CONTRIBUTING.md) · [Reportar una vulnerabilidad en privado](SECURITY.md) · [Licencia MIT](LICENSE)
+[Contributing guide](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md) · [MIT license](LICENSE)
